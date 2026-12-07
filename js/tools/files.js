@@ -1,25 +1,31 @@
-import { h, field, msg, fmtBytes, download, dropzone, baseName } from '../ui.js';
+import { h, field, msg, fmtBytes, download, dropzone, baseName, work, zipFiles, encodeImage } from '../ui.js';
 
 const G = 'Files';
+const EXT = { jpeg: '.jpg', webp: '.webp', png: '.png' };
 
 export const imageCompress = {
   id: 'image-compress', group: G, name: 'Compress images',
-  desc: 'Shrink photos to JPEG or WebP, optionally smaller in size.',
-  keywords: 'photo resize jpg png webp',
+  desc: 'Shrink photos with the same encoders as Squoosh (MozJPEG, WebP, OxiPNG).',
+  keywords: 'photo resize jpg png webp tinypng squoosh',
   render(root) {
-    const format = h('select', {}, h('option', { value: 'image/jpeg' }, 'JPEG'), h('option', { value: 'image/webp' }, 'WebP'));
+    const format = h('select', {},
+      h('option', { value: 'jpeg' }, 'JPEG (MozJPEG) — photos'),
+      h('option', { value: 'webp' }, 'WebP — smallest, modern'),
+      h('option', { value: 'png' }, 'PNG (OxiPNG) — lossless, screenshots'));
     const quality = h('input', { type: 'range', min: 10, max: 100, value: 75 });
     const qLabel = h('span', {}, '75%');
+    const qField = field(h('span', {}, 'Quality ', qLabel), quality);
     quality.addEventListener('input', () => (qLabel.textContent = quality.value + '%'));
+    format.addEventListener('change', () => (qField.hidden = format.value === 'png'));
     const maxW = h('input', { type: 'number', min: 0, placeholder: 'Keep original', value: '' });
     const status = msg();
     const results = h('div', { class: 'thumbs' });
     let outputs = [];
     const allBtn = h('button', { type: 'button', class: 'ghost', disabled: true }, 'Download all as ZIP');
-    allBtn.addEventListener('click', () => {
+    allBtn.addEventListener('click', async () => {
       const files = {};
-      for (const o of outputs) files[o.name] = new Uint8Array(o.buf);
-      download(fflate.zipSync(files, { level: 0 }), 'compressed-images.zip', 'application/zip');
+      for (const o of outputs) files[o.name] = new Uint8Array(await o.blob.arrayBuffer());
+      download(await zipFiles(files, 0), 'compressed-images.zip', 'application/zip');
     });
 
     async function run(files) {
@@ -27,24 +33,24 @@ export const imageCompress = {
       outputs = [];
       allBtn.disabled = true;
       let before = 0, after = 0;
+      const fmt = format.value;
       for (const [i, f] of files.entries()) {
         status.set(`Working on ${i + 1} of ${files.length}…`);
         try {
-          const blob = await compress(f, format.value, quality.value / 100, +maxW.value || 0);
-          const ext = format.value === 'image/webp' ? '.webp' : '.jpg';
-          let name = baseName(f.name) + ext;
-          while (outputs.some((o) => o.name === name)) name = baseName(name) + '-1' + ext;
-          outputs.push({ name, buf: await blob.arrayBuffer() });
+          const blob = await encodeImage(f, fmt, +quality.value, +maxW.value || 0);
+          let name = baseName(f.name) + EXT[fmt];
+          while (outputs.some((o) => o.name === name)) name = baseName(name) + '-1' + EXT[fmt];
+          outputs.push({ name, blob });
           before += f.size; after += blob.size;
-          const url = URL.createObjectURL(blob);
           const pct = Math.round((1 - blob.size / f.size) * 100);
           results.append(h('figure', {},
-            h('img', { src: url, alt: '' }),
+            h('img', { src: URL.createObjectURL(blob), alt: '' }),
             h('div', {}, name),
-            h('div', { class: 'msg' }, `${fmtBytes(f.size)} → ${fmtBytes(blob.size)} (${pct >= 0 ? '−' + pct : '+' + -pct}%)`),
+            h('div', { class: 'msg' }, `${blob.width}×${blob.height} · ${fmtBytes(f.size)} → ${fmtBytes(blob.size)} (${pct >= 0 ? '−' + pct : '+' + -pct}%)`),
+            pct < 0 && h('div', { class: 'msg error' }, 'Bigger than the original: keep your original.'),
             h('button', { type: 'button', class: 'small', onclick: () => download(blob, name) }, 'Download')));
         } catch (e) {
-          results.append(h('figure', {}, h('div', {}, f.name), h('div', { class: 'msg error' }, 'Could not read this image.')));
+          results.append(h('figure', {}, h('div', {}, f.name), h('div', { class: 'msg error' }, 'Could not compress this image: ' + e.message)));
         }
       }
       allBtn.disabled = outputs.length < 2;
@@ -53,27 +59,193 @@ export const imageCompress = {
 
     root.classList.add('stack');
     root.append(
-      h('div', { class: 'row' }, field('Format', format), field(h('span', {}, 'Quality ', qLabel), quality), field('Max width (px)', maxW)),
+      h('div', { class: 'row' }, field('Format', format), qField, field('Max width (px)', maxW)),
       dropzone({ accept: 'image/*', multiple: true, hint: 'JPEG, PNG, WebP, GIF, BMP', onFiles: run }),
       status, results, allBtn);
   },
 };
 
-async function compress(file, type, q, maxW) {
-  const bmp = await createImageBitmap(file);
-  let w = bmp.width, hgt = bmp.height;
-  if (maxW && w > maxW) { hgt = Math.round(hgt * maxW / w); w = maxW; }
-  const c = document.createElement('canvas');
-  c.width = w; c.height = hgt;
-  const ctx = c.getContext('2d');
-  if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hgt); }
-  ctx.drawImage(bmp, 0, 0, w, hgt);
-  bmp.close();
-  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), type, q));
+// ---- Edit image: rotate, flip, crop, resize, convert ------------------------
+
+export const imageEdit = {
+  id: 'image-edit', group: G, name: 'Edit image',
+  desc: 'Crop, rotate, flip, resize and convert to PNG, JPEG or WebP.',
+  keywords: 'crop rotate resize convert svg png jpg webp flip',
+  render(root) {
+    let src = null, file = null;           // src: ImageBitmap or HTMLImageElement
+    let rot = 0, flipX = false, flipY = false;
+    let crop = null;                        // {x,y,w,h} in rotated-image pixels
+    const view = h('canvas', { style: { maxWidth: '100%', cursor: 'crosshair', touchAction: 'none', display: 'block', margin: '0 auto' } });
+    const info = msg();
+    const status = msg();
+    const outW = h('input', { type: 'number', min: 1 });
+    const outH = h('input', { type: 'number', min: 1 });
+    const lock = h('input', { type: 'checkbox', checked: true });
+    const format = h('select', {}, h('option', { value: 'png' }, 'PNG'), h('option', { value: 'jpeg' }, 'JPEG'), h('option', { value: 'webp' }, 'WebP'));
+    const quality = h('input', { type: 'range', min: 10, max: 100, value: 85 });
+    const qLabel = h('span', {}, '85%');
+    const qField = field(h('span', {}, 'Quality ', qLabel), quality);
+    qField.hidden = true;
+    quality.addEventListener('input', () => (qLabel.textContent = quality.value + '%'));
+    format.addEventListener('change', () => (qField.hidden = format.value === 'png'));
+
+    const size = () => {
+      const w = src.width, hh = src.height;
+      return rot % 180 ? [hh, w] : [w, hh];
+    };
+    const area = () => crop || { x: 0, y: 0, w: size()[0], h: size()[1] };
+
+    // Draw the rotated/flipped full image into ctx at scale s.
+    const drawFull = (ctx, s) => {
+      const [W, H] = size();
+      ctx.save();
+      ctx.translate(W * s / 2, H * s / 2);
+      ctx.rotate(rot * Math.PI / 180);
+      ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+      ctx.drawImage(src, -src.width * s / 2, -src.height * s / 2, src.width * s, src.height * s);
+      ctx.restore();
+    };
+
+    let scale = 1;
+    const redraw = () => {
+      const [W, H] = size();
+      scale = Math.min(1, 900 / W, 520 / H);
+      view.width = Math.round(W * scale); view.height = Math.round(H * scale);
+      const ctx = view.getContext('2d');
+      ctx.clearRect(0, 0, view.width, view.height);
+      drawFull(ctx, scale);
+      if (crop) {
+        ctx.fillStyle = 'rgba(0,0,0,.5)';
+        const c = { x: crop.x * scale, y: crop.y * scale, w: crop.w * scale, h: crop.h * scale };
+        ctx.fillRect(0, 0, view.width, c.y);
+        ctx.fillRect(0, c.y + c.h, view.width, view.height - c.y - c.h);
+        ctx.fillRect(0, c.y, c.x, c.h);
+        ctx.fillRect(c.x + c.w, c.y, view.width - c.x - c.w, c.h);
+        ctx.strokeStyle = '#fff'; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+        ctx.strokeRect(c.x + .5, c.y + .5, c.w - 1, c.h - 1);
+      }
+      const a = area();
+      info.set(`Original ${src.width}×${src.height}${crop ? ` · crop ${a.w}×${a.h}` : ''} — drag on the picture to crop.`);
+    };
+    const resetSize = () => { const a = area(); outW.value = a.w; outH.value = a.h; };
+
+    // Drag to crop.
+    let start = null;
+    const pt = (e) => {
+      const r = view.getBoundingClientRect();
+      const [W, H] = size();
+      return [Math.max(0, Math.min(W, (e.clientX - r.left) / r.width * W)), Math.max(0, Math.min(H, (e.clientY - r.top) / r.height * H))];
+    };
+    view.addEventListener('pointerdown', (e) => { if (!src) return; start = pt(e); view.setPointerCapture(e.pointerId); });
+    view.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      const [x, y] = pt(e);
+      const c = { x: Math.round(Math.min(x, start[0])), y: Math.round(Math.min(y, start[1])), w: Math.round(Math.abs(x - start[0])), h: Math.round(Math.abs(y - start[1])) };
+      crop = c.w > 2 && c.h > 2 ? c : null;
+      redraw();
+    });
+    view.addEventListener('pointerup', () => { if (start) { start = null; resetSize(); } });
+
+    outW.addEventListener('input', () => { if (lock.checked && +outW.value) { const a = area(); outH.value = Math.max(1, Math.round(+outW.value * a.h / a.w)); } });
+    outH.addEventListener('input', () => { if (lock.checked && +outH.value) { const a = area(); outW.value = Math.max(1, Math.round(+outH.value * a.w / a.h)); } });
+
+    const act = (fn) => () => { if (!src) return; fn(); crop = null; redraw(); resetSize(); };
+    const tools = h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'ghost', onclick: act(() => (rot = (rot + 270) % 360)) }, '⟲ Rotate left'),
+      h('button', { type: 'button', class: 'ghost', onclick: act(() => (rot = (rot + 90) % 360)) }, '⟳ Rotate right'),
+      h('button', { type: 'button', class: 'ghost', onclick: act(() => (rot % 180 ? (flipY = !flipY) : (flipX = !flipX))) }, '⇋ Flip across'),
+      h('button', { type: 'button', class: 'ghost', onclick: act(() => (rot % 180 ? (flipX = !flipX) : (flipY = !flipY))) }, '⇵ Flip down'),
+      h('button', { type: 'button', class: 'ghost', onclick: act(() => {}) }, 'Clear crop'));
+
+    const save = h('button', { type: 'button' }, 'Save image');
+    save.addEventListener('click', async () => {
+      const w = Math.round(+outW.value), hh = Math.round(+outH.value);
+      if (!(w > 0 && hh > 0)) return status.set('Enter a width and height.', 'error');
+      if (w * hh > 100e6) return status.set('That size is too big (over 100 megapixels).', 'error');
+      save.disabled = true;
+      status.set('Saving…');
+      try {
+        const [W, H] = size();
+        const full = document.createElement('canvas');
+        full.width = W; full.height = H;
+        drawFull(full.getContext('2d'), 1);
+        const a = area();
+        const out = document.createElement('canvas');
+        out.width = w; out.height = hh;
+        const ctx = out.getContext('2d');
+        if (format.value === 'jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hh); }
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(full, a.x, a.y, a.w, a.h, 0, 0, w, hh);
+        const blob = await encodeImage(ctx.getImageData(0, 0, w, hh), format.value, +quality.value);
+        download(blob, baseName(file.name) + '-edited' + EXT[format.value]);
+        status.set(`Saved ${w}×${hh}, ${fmtBytes(blob.size)}.`, 'ok');
+      } catch (e) {
+        status.set('Could not save: ' + e.message, 'error');
+      }
+      save.disabled = false;
+    });
+
+    const editor = h('div', { class: 'stack', hidden: true },
+      tools, view, info,
+      h('div', { class: 'row' }, field('Width (px)', outW), field('Height (px)', outH), h('label', { class: 'check' }, lock, 'Keep shape'),
+        h('button', { type: 'button', class: 'ghost small', onclick: () => src && resetSize() }, 'Reset size')),
+      h('div', { class: 'row' }, field('Save as', format), qField),
+      save, status);
+
+    root.classList.add('stack');
+    root.append(
+      dropzone({ accept: 'image/*,.svg', title: 'Choose an image or drop it here', hint: 'JPEG, PNG, WebP, GIF, BMP, SVG', onFiles: async ([f]) => {
+        try {
+          src = await openImage(f);
+          file = f; rot = 0; flipX = flipY = false; crop = null;
+          editor.hidden = false;
+          redraw(); resetSize();
+          status.set('');
+        } catch (e) { info.set('Could not open that image.', 'error'); }
+      } }),
+      editor);
+  },
+};
+
+// Opens any image the browser can show, including SVG (which createImageBitmap can't always read).
+async function openImage(file) {
+  if (file.type !== 'image/svg+xml' && !/\.svg$/i.test(file.name)) return createImageBitmap(file);
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    if (!img.naturalWidth) { img.width = 512; img.height = 512; }
+    const w = img.naturalWidth || 512, hh = img.naturalHeight || 512;
+    // SVGs are drawn at 2× their stated size so they stay sharp when enlarged a little.
+    const c = document.createElement('canvas');
+    c.width = w * 2; c.height = hh * 2;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return createImageBitmap(c);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// ---- PDFs ------------------------------------------------------------------
+
+async function loadPdf(file) {
+  let bytes;
+  try { bytes = await file.arrayBuffer(); } catch { throw new Error(`Could not read ${file.name}.`); }
+  try {
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    if (!doc.getPageCount()) throw new Error('no pages');
+    return doc;
+  } catch (e) {
+    if (e instanceof PDFLib.EncryptedPDFError || /encrypt/i.test(e.message)) {
+      throw new Error(`${file.name} is password-protected. Remove the password first (open it, then Print → Save as PDF), then try again.`);
+    }
+    throw new Error(`${file.name} isn't a PDF this tool can read.`);
+  }
 }
 
 export const pdfMerge = {
-  id: 'pdf-merge', group: G, name: 'Merge PDFs',
+  id: 'pdf-merge', group: G, name: 'Merge PDFs', vendor: ['pdf-lib'],
   desc: 'Join several PDFs into one, in the order you choose.',
   keywords: 'combine join',
   render(root) {
@@ -96,7 +268,7 @@ export const pdfMerge = {
       try {
         const out = await PDFLib.PDFDocument.create();
         for (const f of files) {
-          const doc = await PDFLib.PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
+          const doc = await loadPdf(f);
           const pages = await out.copyPages(doc, doc.getPageIndices());
           pages.forEach((p) => out.addPage(p));
         }
@@ -104,9 +276,9 @@ export const pdfMerge = {
         download(bytes, 'merged.pdf', 'application/pdf');
         status.set(`Merged ${files.length} files, ${out.getPageCount()} pages (${fmtBytes(bytes.length)}).`, 'ok');
       } catch (e) {
-        status.set('Could not merge: ' + e.message, 'error');
+        status.set(e.message, 'error');
       }
-      go.disabled = false;
+      go.disabled = files.length < 2;
     });
     root.classList.add('stack');
     root.append(dropzone({ accept: '.pdf,application/pdf', multiple: true, title: 'Add PDFs or drop them here', onFiles: (f) => { files.push(...f); draw(); } }), list, go, status);
@@ -114,7 +286,7 @@ export const pdfMerge = {
 };
 
 export const pdfSplit = {
-  id: 'pdf-split', group: G, name: 'Split PDF',
+  id: 'pdf-split', group: G, name: 'Split PDF', vendor: ['pdf-lib'],
   desc: 'Pull out page ranges, or split every page into its own file.',
   keywords: 'extract pages',
   render(root) {
@@ -137,6 +309,8 @@ export const pdfSplit = {
         groups = parseRanges(ranges.value, n);
         if (!groups) return status.set(`Use page numbers from 1 to ${n}, like 1-3, 5.`, 'error');
       }
+      go.disabled = true;
+      status.set('Splitting…');
       try {
         const make = async (idx) => {
           const out = await PDFLib.PDFDocument.create();
@@ -152,22 +326,23 @@ export const pdfSplit = {
             const label = g.length === 1 ? `${g[0] + 1}` : `${g[0] + 1}-${g[g.length - 1] + 1}`;
             z[`${base}-p${label}.pdf`] = await make(g);
           }
-          download(fflate.zipSync(z, { level: 0 }), `${base}-split.zip`, 'application/zip');
+          download(await zipFiles(z, 0), `${base}-split.zip`, 'application/zip');
         }
         status.set('Done.', 'ok');
       } catch (e) {
         status.set('Could not split: ' + e.message, 'error');
       }
+      go.disabled = false;
     });
     root.classList.add('stack');
     root.append(
       dropzone({ accept: '.pdf,application/pdf', title: 'Choose a PDF or drop it here', onFiles: async ([f]) => {
         try {
           file = f;
-          doc = await PDFLib.PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
+          doc = await loadPdf(f);
           info.set(`${f.name}: ${doc.getPageCount()} pages`, 'ok');
           go.disabled = false;
-        } catch (e) { info.set('Could not read that PDF.', 'error'); go.disabled = true; }
+        } catch (e) { info.set(e.message, 'error'); go.disabled = true; }
       } }),
       info,
       h('div', { class: 'row' }, field('Pages', ranges), field('Output', mode)),
@@ -187,6 +362,141 @@ export function parseRanges(text, n) {
   return groups.length ? groups : null;
 }
 
+export const pdfPages = {
+  id: 'pdf-pages', group: G, name: 'Rotate & reorder PDF pages', vendor: ['pdf-lib'],
+  desc: 'Rotate, move or delete pages in a PDF and save a new copy.',
+  keywords: 'rotate reorder delete remove pages organise organize',
+  render(root) {
+    let doc = null, file = null, pages = [];   // pages: {index, turn, w, h}
+    const list = h('ul', { class: 'files' });
+    const info = msg();
+    const status = msg();
+    const save = h('button', { type: 'button', disabled: true }, 'Save new PDF');
+    const all = h('div', { class: 'row', hidden: true },
+      h('button', { type: 'button', class: 'ghost small', onclick: () => { pages.forEach((p) => (p.turn = (p.turn + 270) % 360)); draw(); } }, '⟲ Rotate all left'),
+      h('button', { type: 'button', class: 'ghost small', onclick: () => { pages.forEach((p) => (p.turn = (p.turn + 90) % 360)); draw(); } }, '⟳ Rotate all right'),
+      h('button', { type: 'button', class: 'ghost small', onclick: () => { pages.reverse(); draw(); } }, 'Reverse order'));
+    const shape = (p) => {
+      const turned = p.turn % 180 ? [p.h, p.w] : [p.w, p.h];
+      return `${Math.round(turned[0] * 0.3528)}×${Math.round(turned[1] * 0.3528)} mm, ${turned[0] > turned[1] ? 'landscape' : 'portrait'}`;
+    };
+    const draw = () => {
+      list.replaceChildren(...pages.map((p, i) => h('li', {},
+        h('span', { class: 'name' }, `Page ${p.index + 1}`, p.turn ? ` · turned ${p.turn}°` : ''),
+        h('span', { class: 'size' }, shape(p)),
+        h('button', { type: 'button', class: 'ghost small', 'aria-label': `Rotate page ${p.index + 1} left`, onclick: () => { p.turn = (p.turn + 270) % 360; draw(); } }, '⟲'),
+        h('button', { type: 'button', class: 'ghost small', 'aria-label': `Rotate page ${p.index + 1} right`, onclick: () => { p.turn = (p.turn + 90) % 360; draw(); } }, '⟳'),
+        h('button', { type: 'button', class: 'ghost small', disabled: i === 0, 'aria-label': 'Move up', onclick: () => { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; draw(); } }, '↑'),
+        h('button', { type: 'button', class: 'ghost small', disabled: i === pages.length - 1, 'aria-label': 'Move down', onclick: () => { [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; draw(); } }, '↓'),
+        h('button', { type: 'button', class: 'ghost small', 'aria-label': `Delete page ${p.index + 1}`, onclick: () => { pages.splice(i, 1); draw(); } }, '✕'))));
+      save.disabled = !pages.length;
+      if (doc) info.set(`${file.name}: ${pages.length} of ${doc.getPageCount()} pages kept.`, 'ok');
+    };
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      status.set('Saving…');
+      try {
+        const out = await PDFLib.PDFDocument.create();
+        const copied = await out.copyPages(doc, pages.map((p) => p.index));
+        copied.forEach((pg, i) => {
+          const now = pg.getRotation().angle;
+          pg.setRotation(PDFLib.degrees((now + pages[i].turn) % 360));
+          out.addPage(pg);
+        });
+        const bytes = await out.save();
+        download(bytes, baseName(file.name) + '-edited.pdf', 'application/pdf');
+        status.set(`Saved ${pages.length} pages (${fmtBytes(bytes.length)}).`, 'ok');
+      } catch (e) { status.set('Could not save: ' + e.message, 'error'); }
+      save.disabled = false;
+    });
+    root.classList.add('stack');
+    root.append(
+      dropzone({ accept: '.pdf,application/pdf', title: 'Choose a PDF or drop it here', onFiles: async ([f]) => {
+        try {
+          file = f;
+          doc = await loadPdf(f);
+          pages = doc.getPages().map((pg, index) => {
+            const { width, height } = pg.getSize();
+            const r = pg.getRotation().angle % 180;
+            return { index, turn: 0, w: r ? height : width, h: r ? width : height };
+          });
+          all.hidden = false;
+          status.set('');
+          draw();
+        } catch (e) { info.set(e.message, 'error'); doc = null; pages = []; all.hidden = true; draw(); }
+      } }),
+      info, all, list, save, status);
+  },
+};
+
+const PAGE_SIZES = { a4: [595.28, 841.89], letter: [612, 792] };
+
+export const imagesToPdf = {
+  id: 'images-to-pdf', group: G, name: 'Images to PDF', vendor: ['pdf-lib'],
+  desc: 'Turn photos or scans into one PDF, one image per page.',
+  keywords: 'jpg png photo scan convert pdf',
+  render(root) {
+    let files = [];
+    const list = h('ul', { class: 'files' });
+    const sizeSel = h('select', {}, h('option', { value: 'fit' }, 'Same size as each image'), h('option', { value: 'a4' }, 'A4'), h('option', { value: 'letter' }, 'US Letter'));
+    const margin = h('select', {}, h('option', { value: '0' }, 'None'), h('option', { value: '18', selected: true }, 'Small'), h('option', { value: '42' }, 'Large'));
+    const status = msg();
+    const go = h('button', { type: 'button', disabled: true }, 'Make PDF');
+    const draw = () => {
+      list.replaceChildren(...files.map((f, i) => h('li', {},
+        h('span', { class: 'name' }, `${i + 1}. ${f.name}`),
+        h('span', { class: 'size' }, fmtBytes(f.size)),
+        h('button', { type: 'button', class: 'ghost small', disabled: i === 0, 'aria-label': 'Move up', onclick: () => { [files[i - 1], files[i]] = [files[i], files[i - 1]]; draw(); } }, '↑'),
+        h('button', { type: 'button', class: 'ghost small', disabled: i === files.length - 1, 'aria-label': 'Move down', onclick: () => { [files[i + 1], files[i]] = [files[i], files[i + 1]]; draw(); } }, '↓'),
+        h('button', { type: 'button', class: 'ghost small', 'aria-label': 'Remove', onclick: () => { files.splice(i, 1); draw(); } }, '✕'))));
+      go.disabled = !files.length;
+    };
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const pdf = await PDFLib.PDFDocument.create();
+        const m = +margin.value;
+        for (const [i, f] of files.entries()) {
+          status.set(`Adding image ${i + 1} of ${files.length}…`);
+          // Redraw through a canvas so phone photos come out the right way up
+          // (EXIF rotation) and every format becomes JPEG or PNG for the PDF.
+          const bmp = await openImage(f);
+          const c = document.createElement('canvas');
+          c.width = bmp.width; c.height = bmp.height;
+          const ctx = c.getContext('2d');
+          const png = /png|gif|webp|svg/.test(f.type);
+          if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+          ctx.drawImage(bmp, 0, 0);
+          const blob = await new Promise((r) => c.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.92));
+          const bytes = await blob.arrayBuffer();
+          const img = png ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+          let pw, ph;
+          if (sizeSel.value === 'fit') { pw = img.width * 0.75 + m * 2; ph = img.height * 0.75 + m * 2; }
+          else {
+            [pw, ph] = PAGE_SIZES[sizeSel.value];
+            if (img.width > img.height) [pw, ph] = [ph, pw];
+          }
+          const s = Math.min((pw - m * 2) / img.width, (ph - m * 2) / img.height);
+          const w = img.width * s, hh = img.height * s;
+          pdf.addPage([pw, ph]).drawImage(img, { x: (pw - w) / 2, y: (ph - hh) / 2, width: w, height: hh });
+        }
+        const out = await pdf.save();
+        download(out, files.length === 1 ? baseName(files[0].name) + '.pdf' : 'images.pdf', 'application/pdf');
+        status.set(`Made a ${files.length}-page PDF (${fmtBytes(out.length)}).`, 'ok');
+      } catch (e) {
+        status.set('Could not make the PDF: ' + e.message, 'error');
+      }
+      go.disabled = !files.length;
+    });
+    root.classList.add('stack');
+    root.append(
+      dropzone({ accept: 'image/*,.svg', multiple: true, title: 'Add images or drop them here', hint: 'JPEG, PNG, WebP, GIF, BMP, SVG', onFiles: (f) => { files.push(...f); draw(); } }),
+      list, h('div', { class: 'row' }, field('Page size', sizeSel), field('Margin', margin)), go, status);
+  },
+};
+
+// ---- ZIP and audio -----------------------------------------------------------
+
 export const zip = {
   id: 'zip', group: G, name: 'Zip and unzip',
   desc: 'Pack files into a ZIP, or open a ZIP and save what is inside.',
@@ -205,17 +515,22 @@ export const zip = {
       go.disabled = !files.length;
     };
     go.addEventListener('click', async () => {
-      const z = {};
-      for (const f of files) {
-        let n = f.name, k = 1;
-        while (z[n]) n = baseName(f.name) + `-${k++}` + (f.name.match(/\.[^.]+$/) || [''])[0];
-        z[n] = new Uint8Array(await f.arrayBuffer());
-      }
-      const out = fflate.zipSync(z, { level: 6 });
-      let fname = name.value.trim() || 'files.zip';
-      if (!fname.toLowerCase().endsWith('.zip')) fname += '.zip';
-      download(out, fname, 'application/zip');
-      status.set(`Made ${fname} (${fmtBytes(out.length)}).`, 'ok');
+      go.disabled = true;
+      status.set('Zipping…');
+      try {
+        const z = {};
+        for (const f of files) {
+          let n = f.name, k = 1;
+          while (z[n]) n = baseName(f.name) + `-${k++}` + (f.name.match(/\.[^.]+$/) || [''])[0];
+          z[n] = new Uint8Array(await f.arrayBuffer());
+        }
+        const out = await zipFiles(z, 6);
+        let fname = name.value.trim() || 'files.zip';
+        if (!fname.toLowerCase().endsWith('.zip')) fname += '.zip';
+        download(out, fname, 'application/zip');
+        status.set(`Made ${fname} (${fmtBytes(out.length)}).`, 'ok');
+      } catch (e) { status.set('Could not make the ZIP: ' + e.message, 'error'); }
+      go.disabled = !files.length;
     });
     root.classList.add('stack');
     root.append(
@@ -224,9 +539,12 @@ export const zip = {
       list, h('div', { class: 'row' }, field('ZIP name', name), go), status,
       h('h2', {}, 'Open a ZIP'),
       dropzone({ accept: '.zip,application/zip', title: 'Choose a ZIP or drop it here', onFiles: async ([f]) => {
+        status2.set('Opening…');
+        inside.replaceChildren();
         try {
-          const entries = fflate.unzipSync(new Uint8Array(await f.arrayBuffer()));
-          const names = Object.keys(entries).filter((n) => !n.endsWith('/'));
+          const data = new Uint8Array(await f.arrayBuffer());
+          const entries = await work('unzip', { data }, [data.buffer]);
+          const names = Object.keys(entries);
           inside.replaceChildren(...names.map((n) => h('li', {},
             h('span', { class: 'name' }, n), h('span', { class: 'size' }, fmtBytes(entries[n].length)),
             h('button', { type: 'button', class: 'small', onclick: () => download(entries[n], n.split('/').pop()) }, 'Save'))));
@@ -256,12 +574,19 @@ export const audioTrim = {
       h('div', { class: 'row' }, field('Start (seconds)', start), setStart, field('End (seconds)', end), setEnd),
       h('label', { class: 'check' }, fade, 'Fade in and out (0.5 s)'),
       go);
-    go.addEventListener('click', () => {
+    go.addEventListener('click', async () => {
       const s = Math.max(0, +start.value), e = Math.min(buffer.duration, +end.value);
       if (!(e > s)) return status.set('End must be after start.', 'error');
-      const wav = encodeWav(buffer, s, e, fade.checked);
-      download(wav, baseName(file.name) + '-trim.wav', 'audio/wav');
-      status.set(`Saved ${(e - s).toFixed(1)} s (${fmtBytes(wav.size)}).`, 'ok');
+      go.disabled = true;
+      status.set('Saving…');
+      try {
+        const from = Math.floor(s * buffer.sampleRate), to = Math.floor(e * buffer.sampleRate);
+        const channels = [...Array(buffer.numberOfChannels)].map((_, c) => buffer.getChannelData(c).slice(from, to));
+        const wav = await work('wav', { channels, rate: buffer.sampleRate, fade: fade.checked }, channels.map((c) => c.buffer));
+        download(wav, baseName(file.name) + '-trim.wav', 'audio/wav');
+        status.set(`Saved ${(e - s).toFixed(1)} s (${fmtBytes(wav.byteLength)}).`, 'ok');
+      } catch (err) { status.set('Could not save: ' + err.message, 'error'); }
+      go.disabled = false;
     });
     root.classList.add('stack');
     root.append(
@@ -284,27 +609,3 @@ export const audioTrim = {
       status, editor);
   },
 };
-
-function encodeWav(buf, s, e, fade) {
-  const rate = buf.sampleRate, ch = buf.numberOfChannels;
-  const from = Math.floor(s * rate), to = Math.floor(e * rate), len = to - from;
-  const data = new DataView(new ArrayBuffer(44 + len * ch * 2));
-  const str = (o, t) => [...t].forEach((c, i) => data.setUint8(o + i, c.charCodeAt(0)));
-  str(0, 'RIFF'); data.setUint32(4, 36 + len * ch * 2, true); str(8, 'WAVE');
-  str(12, 'fmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
-  data.setUint32(24, rate, true); data.setUint32(28, rate * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
-  str(36, 'data'); data.setUint32(40, len * ch * 2, true);
-  const chans = [...Array(ch)].map((_, c) => buf.getChannelData(c));
-  const fadeLen = fade ? Math.min(Math.floor(rate * 0.5), Math.floor(len / 2)) : 0;
-  let o = 44;
-  for (let i = 0; i < len; i++) {
-    let g = 1;
-    if (fadeLen) g = Math.min(1, i / fadeLen, (len - 1 - i) / fadeLen);
-    for (let c = 0; c < ch; c++) {
-      const v = Math.max(-1, Math.min(1, chans[c][from + i] * g));
-      data.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true);
-      o += 2;
-    }
-  }
-  return new Blob([data], { type: 'audio/wav' });
-}

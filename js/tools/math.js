@@ -77,8 +77,8 @@ export const percent = {
     root.classList.add('stack');
     root.append(
       line(['What is', '% of'], (x, y) => fmt(x / 100 * y)),
-      line(['', 'is what % of'], (x, y) => fmt(x / y * 100) + '%'),
-      line(['Change from', 'to'], (x, y) => { const p = (y - x) / Math.abs(x) * 100; return (p > 0 ? '+' : '') + fmt(p) + '%'; }),
+      line(['', 'is what % of'], (x, y) => (y ? fmt(x / y * 100) + '%' : '—')),
+      line(['Change from', 'to'], (x, y) => { if (!x) return '—'; const p = (y - x) / Math.abs(x) * 100; return (p > 0 ? '+' : '') + fmt(p) + '%'; }),
       line(['Add', '% to'], (x, y) => fmt(y * (1 + x / 100))),
       line(['Take', '% off'], (x, y) => fmt(y * (1 - x / 100))));
   },

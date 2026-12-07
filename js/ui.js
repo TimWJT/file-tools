@@ -95,3 +95,73 @@ function matches(file, accept) {
 export function baseName(name) {
   return name.replace(/\.[^.]+$/, '');
 }
+
+// ---- Lazy-loaded libraries --------------------------------------------------
+// Tools list what they need in `vendor: [...]`; app.js loads it before render.
+const VENDOR = { 'pdf-lib': 'vendor/pdf-lib.min.js', qrcode: 'vendor/qrcode.js' };
+const loaded = {};
+export function loadVendor(name) {
+  if (!loaded[name]) {
+    loaded[name] = new Promise((resolve, reject) => {
+      const s = h('script', { src: VENDOR[name] });
+      s.onload = resolve;
+      s.onerror = () => { delete loaded[name]; reject(new Error(`Could not load ${name}. Are you offline?`)); };
+      document.head.append(s);
+    });
+  }
+  return loaded[name];
+}
+
+// ---- Background workers ----------------------------------------------------
+// Each worker answers {id, result} or {id, error}. Calls are matched by id.
+function workerPool(url, options) {
+  let w = null, next = 0;
+  const waiting = new Map();
+  return (type, payload, transfer = []) => {
+    if (!w) {
+      w = new Worker(url, options);
+      w.onmessage = ({ data }) => {
+        const p = waiting.get(data.id);
+        if (!p) return;
+        waiting.delete(data.id);
+        data.error ? p.reject(new Error(data.error)) : p.resolve(data.result);
+      };
+      w.onerror = (e) => {
+        e.preventDefault();
+        for (const p of waiting.values()) p.reject(new Error(e.message || 'Background worker failed'));
+        waiting.clear();
+        w.terminate();
+        w = null;
+      };
+    }
+    const id = ++next;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      w.postMessage({ id, type, payload }, transfer);
+    });
+  };
+}
+
+// ZIP, unzip and WAV encoding (js/worker.js, uses fflate).
+export const work = workerPool(new URL('./worker.js', import.meta.url));
+// Squoosh image encoders: MozJPEG, WebP, OxiPNG (js/codec-worker.js).
+export const codec = workerPool(new URL('./codec-worker.js', import.meta.url), { type: 'module' });
+
+// Zip a {name: Uint8Array} map in the background; returns a Uint8Array.
+// Inputs are copied (not transferred) so callers can zip the same data again.
+export function zipFiles(files, level = 6) {
+  return work('zip', { files, level });
+}
+
+// Encode an image to 'jpeg' | 'webp' | 'png'. `source` is a File/Blob or ImageData.
+// Returns a Blob. maxW scales down (File sources only).
+export async function encodeImage(source, format, quality = 75, maxW = 0) {
+  const payload = { format, quality, maxW };
+  const transfer = [];
+  if (source instanceof ImageData) { payload.imageData = source; transfer.push(source.data.buffer); }
+  else payload.file = source;
+  const { buffer, width, height } = await codec('encode', payload, transfer);
+  const blob = new Blob([buffer], { type: 'image/' + format });
+  blob.width = width; blob.height = height;
+  return blob;
+}

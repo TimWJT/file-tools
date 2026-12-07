@@ -82,7 +82,7 @@ export const hash = {
 };
 
 export const qr = {
-  id: 'qr', group: G, name: 'QR code',
+  id: 'qr', group: G, name: 'QR code', vendor: ['qrcode'],
   desc: 'Make a QR code for a link, text or Wi-Fi network.',
   keywords: 'qrcode barcode wifi',
   render(root) {

@@ -2,6 +2,23 @@
 
 Written 2026-12-07 so another person or AI can check the whole project. Covers why it exists, how every part works, what was tested, and the known weak spots.
 
+## 0. Update — round 2 (2026-12-07, after the AI-BOARD.md consensus)
+
+Sections 1–10 below describe version 1. All 8 agreed steps are now built and tested in a Chromium browser (not yet in Firefox):
+
+1. `parseColor` uses two different starting colours instead of one sentinel, so `rgb(1,2,3)` works. Percent tool shows `—` for division by zero.
+2. PDFs load without `ignoreEncryption`; password-protected or unreadable PDFs show a clear message (`loadPdf()` in `files.js`).
+3. `vendor/LICENSES.md` has full license texts, and `vendor/squoosh/` has the codec licenses.
+4. pdf-lib and qrcode load only when a tool that needs them opens (`vendor: [...]` on the tool + `loadVendor()` in `ui.js`, awaited in `app.js`).
+5. ZIP, unzip and WAV encoding run in `js/worker.js` (classic worker with fflate). The page stayed responsive while zipping 30 MB.
+6. Offline support: `sw.js` (network-first, precaches every file) + `manifest.webmanifest`. `node tools/check-offline.mjs` checks that the `FILES` list matches the folder. Tested by stopping the server and reloading: tools, including the WASM compressor, still worked.
+7. New tools: **Edit image** (crop by dragging, rotate, flip, resize, save as PNG/JPEG/WebP, SVG input), **Rotate & reorder PDF pages**, **Images to PDF** (fit/A4/Letter, margins, phone photos redrawn so they're the right way up). There are no PDF page thumbnails, since that needs pdf.js.
+8. **Compress images** now uses Squoosh's MozJPEG, WebP and OxiPNG (WASM, `@jsquash/*`) in `js/codec-worker.js`, plus PNG output. Test photo: 306 KB JPEG → 142 KB with MozJPEG (the old canvas method gave 158 KB), 89 KB with WebP. A 2.0 MB PNG → 932 KB.
+
+**CSP note (differs slightly from the board plan):** the page CSP is unchanged (`connect-src 'none'`). WASM runs only inside the workers, and on GitHub Pages workers get no CSP of their own (Pages sends no headers), so they could load their `.wasm` files without loosening the page rule. So the page itself still cannot connect anywhere. The worker files (`worker.js`, `codec-worker.js`, `sw.js`) are not covered by any CSP, so they must stay small and only fetch this site's own files.
+
+**Still open:** a code review subagent was started but stopped before it finished, so these changes haven't been independently reviewed. Not tested in Firefox or on mobile. Items 1, 2, 3, 5, 6, 12 and 13 in section 8 are fixed; the rest still stand.
+
 ## 1. What and why
 
 - A personal website with 19 everyday tools (images, PDFs, ZIP, audio, JSON/CSV, colours, passwords, QR and more) that all run **inside the browser**. Files never leave the device.

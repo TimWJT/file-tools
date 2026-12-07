@@ -3,14 +3,16 @@ import { h, field, msg, copyButton } from '../ui.js';
 const G = 'Design';
 
 export function parseColor(str) {
-  const c = document.createElement('canvas').getContext('2d');
-  c.fillStyle = '#010203';
-  c.fillStyle = str.trim();
-  const ok = c.fillStyle !== '#010203' || /^#?010203$/i.test(str.trim());
-  if (!ok) return null;
+  // Canvas ignores colours it can't read, so set two different starting
+  // colours: if both end up the same, the input was a real colour.
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const read = (start) => { c.fillStyle = start; c.fillStyle = str.trim(); return c.fillStyle; };
+  const a = read('#000000'), b = read('#ffffff');
+  if (!str.trim() || a !== b) return null;
+  c.clearRect(0, 0, 1, 1);
   c.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
-  return { r, g, b, a: +(a / 255).toFixed(2) };
+  const [r, g, bl, al] = c.getImageData(0, 0, 1, 1).data;
+  return { r, g, b: bl, a: +(al / 255).toFixed(2) };
 }
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
