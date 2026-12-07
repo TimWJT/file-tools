@@ -28,6 +28,8 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.qr-box canvas[width="0"] { display: none; }
 body {
   margin: 0;
   background: var(--bg);
