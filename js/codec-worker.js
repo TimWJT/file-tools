@@ -35,6 +35,7 @@ async function pixels({ file, imageData, maxW, format }) {
   const c = new OffscreenCanvas(w, h);
   const ctx = c.getContext('2d');
   if (format === 'jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bmp, 0, 0, w, h);
   bmp.close();
   return ctx.getImageData(0, 0, w, h);

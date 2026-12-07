@@ -20,7 +20,7 @@ export const imageCompress = {
     const maxW = h('input', { type: 'number', min: 0, placeholder: 'Keep original', value: '' });
     const status = msg();
     const results = h('div', { class: 'thumbs' });
-    let outputs = [];
+    let outputs = [], previewUrls = [];
     const allBtn = h('button', { type: 'button', class: 'ghost', disabled: true }, 'Download all as ZIP');
     allBtn.addEventListener('click', async () => {
       const files = {};
@@ -28,7 +28,11 @@ export const imageCompress = {
       download(await zipFiles(files, 0), 'compressed-images.zip', 'application/zip');
     });
 
+    let runId = 0;
     async function run(files) {
+      const me = ++runId;   // a newer drop cancels this run's remaining work
+      previewUrls.forEach((u) => URL.revokeObjectURL(u));
+      previewUrls = [];
       results.replaceChildren();
       outputs = [];
       allBtn.disabled = true;
@@ -37,19 +41,25 @@ export const imageCompress = {
       for (const [i, f] of files.entries()) {
         status.set(`Working on ${i + 1} of ${files.length}…`);
         try {
-          const blob = await encodeImage(f, fmt, +quality.value, +maxW.value || 0);
+          const blob = isSvg(f)
+            ? await encodeImage(await svgPixels(f, fmt, +maxW.value || 0), fmt, +quality.value)
+            : await encodeImage(f, fmt, +quality.value, +maxW.value || 0);
+          if (me !== runId) return;
           let name = baseName(f.name) + EXT[fmt];
           while (outputs.some((o) => o.name === name)) name = baseName(name) + '-1' + EXT[fmt];
           outputs.push({ name, blob });
           before += f.size; after += blob.size;
           const pct = Math.round((1 - blob.size / f.size) * 100);
+          const url = URL.createObjectURL(blob);
+          previewUrls.push(url);
           results.append(h('figure', {},
-            h('img', { src: URL.createObjectURL(blob), alt: '' }),
+            h('img', { src: url, alt: '' }),
             h('div', {}, name),
             h('div', { class: 'msg' }, `${blob.width}×${blob.height} · ${fmtBytes(f.size)} → ${fmtBytes(blob.size)} (${pct >= 0 ? '−' + pct : '+' + -pct}%)`),
             pct < 0 && h('div', { class: 'msg error' }, 'Bigger than the original: keep your original.'),
             h('button', { type: 'button', class: 'small', onclick: () => download(blob, name) }, 'Download')));
         } catch (e) {
+          if (me !== runId) return;
           results.append(h('figure', {}, h('div', {}, f.name), h('div', { class: 'msg error' }, 'Could not compress this image: ' + e.message)));
         }
       }
@@ -60,7 +70,7 @@ export const imageCompress = {
     root.classList.add('stack');
     root.append(
       h('div', { class: 'row' }, field('Format', format), qField, field('Max width (px)', maxW)),
-      dropzone({ accept: 'image/*', multiple: true, hint: 'JPEG, PNG, WebP, GIF, BMP', onFiles: run }),
+      dropzone({ accept: 'image/*,.svg', multiple: true, hint: 'JPEG, PNG, WebP, GIF, BMP, SVG', onFiles: run }),
       status, results, allBtn);
   },
 };
@@ -139,12 +149,14 @@ export const imageEdit = {
     view.addEventListener('pointerdown', (e) => { if (!src) return; start = pt(e); view.setPointerCapture(e.pointerId); });
     view.addEventListener('pointermove', (e) => {
       if (!start) return;
+      if (!e.buttons) { start = null; resetSize(); return; }
       const [x, y] = pt(e);
       const c = { x: Math.round(Math.min(x, start[0])), y: Math.round(Math.min(y, start[1])), w: Math.round(Math.abs(x - start[0])), h: Math.round(Math.abs(y - start[1])) };
       crop = c.w > 2 && c.h > 2 ? c : null;
       redraw();
     });
-    view.addEventListener('pointerup', () => { if (start) { start = null; resetSize(); } });
+    const endDrag = () => { if (start) { start = null; resetSize(); } };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => view.addEventListener(t, endDrag));
 
     outW.addEventListener('input', () => { if (lock.checked && +outW.value) { const a = area(); outH.value = Math.max(1, Math.round(+outW.value * a.h / a.w)); } });
     outH.addEventListener('input', () => { if (lock.checked && +outH.value) { const a = area(); outW.value = Math.max(1, Math.round(+outH.value * a.w / a.h)); } });
@@ -192,39 +204,61 @@ export const imageEdit = {
       h('div', { class: 'row' }, field('Save as', format), qField),
       save, status);
 
+    const openErr = msg();
     root.classList.add('stack');
     root.append(
       dropzone({ accept: 'image/*,.svg', title: 'Choose an image or drop it here', hint: 'JPEG, PNG, WebP, GIF, BMP, SVG', onFiles: async ([f]) => {
         try {
-          src = await openImage(f);
+          const next = await openImage(f);
+          src?.close?.();
+          src = next;
           file = f; rot = 0; flipX = flipY = false; crop = null;
           editor.hidden = false;
           redraw(); resetSize();
+          openErr.set('');
           status.set('');
-        } catch (e) { info.set('Could not open that image.', 'error'); }
+        } catch (e) { openErr.set('Could not open that image.', 'error'); }
       } }),
+      openErr,
       editor);
   },
 };
 
-// Opens any image the browser can show, including SVG (which createImageBitmap can't always read).
+const isSvg = (f) => f.type === 'image/svg+xml' || /\.svg$/i.test(f.name);
+
+// Opens any image the browser can show, including SVG (which createImageBitmap
+// can't read directly). SVGs are drawn at their stated size, or 512×512 if they
+// don't state one.
 async function openImage(file) {
-  if (file.type !== 'image/svg+xml' && !/\.svg$/i.test(file.name)) return createImageBitmap(file);
+  if (!isSvg(file)) return createImageBitmap(file);
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    if (!img.naturalWidth) { img.width = 512; img.height = 512; }
     const w = img.naturalWidth || 512, hh = img.naturalHeight || 512;
-    // SVGs are drawn at 2× their stated size so they stay sharp when enlarged a little.
     const c = document.createElement('canvas');
-    c.width = w * 2; c.height = hh * 2;
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    c.width = w; c.height = hh;
+    c.getContext('2d').drawImage(img, 0, 0, w, hh);
     return createImageBitmap(c);
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// SVG → ImageData for the encoder (the encoder worker can't open SVG itself).
+async function svgPixels(file, fmt, maxW) {
+  const bmp = await openImage(file);
+  let w = bmp.width, hh = bmp.height;
+  if (maxW && w > maxW) { hh = Math.max(1, Math.round(hh * maxW / w)); w = maxW; }
+  const c = document.createElement('canvas');
+  c.width = w; c.height = hh;
+  const ctx = c.getContext('2d');
+  if (fmt === 'jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hh); }
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, w, hh);
+  bmp.close();
+  return ctx.getImageData(0, 0, w, hh);
 }
 
 // ---- PDFs ------------------------------------------------------------------
@@ -302,7 +336,8 @@ export const pdfSplit = {
     mode.addEventListener('change', () => (ranges.disabled = mode.value === 'every'));
     go.addEventListener('click', async () => {
       status.set('');
-      const n = doc.getPageCount();
+      const doc0 = doc, file0 = file;   // a new file dropped mid-split mustn't mix in
+      const n = doc0.getPageCount();
       let groups;
       if (mode.value === 'every') groups = [...Array(n)].map((_, i) => [i]);
       else {
@@ -314,17 +349,19 @@ export const pdfSplit = {
       try {
         const make = async (idx) => {
           const out = await PDFLib.PDFDocument.create();
-          (await out.copyPages(doc, idx)).forEach((p) => out.addPage(p));
+          (await out.copyPages(doc0, idx)).forEach((p) => out.addPage(p));
           return out.save();
         };
-        const base = baseName(file.name);
+        const base = baseName(file0.name);
         if (mode.value === 'one') {
           download(await make(groups.flat()), `${base}-pages.pdf`, 'application/pdf');
         } else {
           const z = {};
           for (const g of groups) {
             const label = g.length === 1 ? `${g[0] + 1}` : `${g[0] + 1}-${g[g.length - 1] + 1}`;
-            z[`${base}-p${label}.pdf`] = await make(g);
+            let name = `${base}-p${label}.pdf`, k = 2;
+            while (z[name]) name = `${base}-p${label}-${k++}.pdf`;
+            z[name] = await make(g);
           }
           download(await zipFiles(z, 0), `${base}-split.zip`, 'application/zip');
         }
@@ -395,17 +432,18 @@ export const pdfPages = {
     save.addEventListener('click', async () => {
       save.disabled = true;
       status.set('Saving…');
+      const doc0 = doc, file0 = file, plan = pages.map((p) => ({ ...p }));   // snapshot
       try {
         const out = await PDFLib.PDFDocument.create();
-        const copied = await out.copyPages(doc, pages.map((p) => p.index));
+        const copied = await out.copyPages(doc0, plan.map((p) => p.index));
         copied.forEach((pg, i) => {
           const now = pg.getRotation().angle;
-          pg.setRotation(PDFLib.degrees((now + pages[i].turn) % 360));
+          pg.setRotation(PDFLib.degrees((((now + plan[i].turn) % 360) + 360) % 360));
           out.addPage(pg);
         });
         const bytes = await out.save();
-        download(bytes, baseName(file.name) + '-edited.pdf', 'application/pdf');
-        status.set(`Saved ${pages.length} pages (${fmtBytes(bytes.length)}).`, 'ok');
+        download(bytes, baseName(file0.name) + '-edited.pdf', 'application/pdf');
+        status.set(`Saved ${plan.length} pages (${fmtBytes(bytes.length)}).`, 'ok');
       } catch (e) { status.set('Could not save: ' + e.message, 'error'); }
       save.disabled = false;
     });
@@ -462,12 +500,17 @@ export const imagesToPdf = {
           // (EXIF rotation) and every format becomes JPEG or PNG for the PDF.
           const bmp = await openImage(f);
           const c = document.createElement('canvas');
-          c.width = bmp.width; c.height = bmp.height;
-          const ctx = c.getContext('2d');
-          const png = /png|gif|webp|svg/.test(f.type);
-          if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
-          ctx.drawImage(bmp, 0, 0);
+          const png = /png|gif|webp|svg/i.test(f.type) || /\.(png|gif|webp|svg)$/i.test(f.name);
+          try {
+            c.width = bmp.width; c.height = bmp.height;
+            const ctx = c.getContext('2d');
+            if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+            ctx.drawImage(bmp, 0, 0);
+          } finally {
+            bmp.close?.();
+          }
           const blob = await new Promise((r) => c.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.92));
+          if (!blob) throw new Error('Could not encode ' + f.name);
           const bytes = await blob.arrayBuffer();
           const img = png ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
           let pw, ph;
@@ -595,8 +638,8 @@ export const audioTrim = {
         try {
           file = f;
           const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          buffer = await ctx.decodeAudioData(await f.arrayBuffer());
-          ctx.close();
+          try { buffer = await ctx.decodeAudioData(await f.arrayBuffer()); }
+          finally { ctx.close(); }
           if (previewUrl) URL.revokeObjectURL(previewUrl);
           previewUrl = URL.createObjectURL(f);
           player.src = previewUrl;
