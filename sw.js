@@ -5,7 +5,7 @@
 //
 // When you add a file to the site, add it to FILES (tools/check-offline.mjs
 // checks this list against the folder).
-const CACHE = 'file-tools-v1';
+const CACHE = 'file-tools-v2';
 const FILES = [
   './',
   'index.html',
@@ -13,6 +13,7 @@ const FILES = [
   'icon.svg',
   'manifest.webmanifest',
   'js/app.js',
+  'js/meta.js',
   'js/ui.js',
   'js/worker.js',
   'js/codec-worker.js',

@@ -8,18 +8,93 @@
   <title>File Tools</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#2f6f5e">
+  <meta name="theme-color" content="#0b0b0c">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <a class="brand" href="#/">
-      <img src="icon.svg" alt="" width="28" height="28">
-      <span>File Tools</span>
-    </a>
-    <p class="tagline">Everything runs on your device. Nothing is uploaded.</p>
-  </header>
-  <main id="app"></main>
+  <input id="anyFileInput" type="file" multiple hidden>
+
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <a class="brand-btn" id="brandBtn" href="#/">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">File Tools</span>
+            <span class="offline-pill" id="offlinePill" hidden>Offline</span>
+          </div>
+        </a>
+
+        <div class="nav-section">
+          <div class="nav-label">Categories</div>
+          <div class="nav-list" id="catNav"></div>
+        </div>
+
+        <div class="nav-section" id="pinnedSec" hidden>
+          <div class="nav-label">Pinned</div>
+          <div class="nav-list" id="pinnedNav"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item" id="settingsNav" href="#/settings" aria-selected="false">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-home" id="topHome">
+          <h1 id="homeTitle">All tools</h1>
+          <label class="big-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="mainSearch" type="search" placeholder="Search tools…" aria-label="Search tools">
+            <span class="kbd">/</span>
+          </label>
+          <button class="open-file-btn" id="pickAnyBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload file</span>
+          </button>
+        </div>
+
+        <div class="topbar-left" id="topTitleWrap" hidden>
+          <a class="back-btn" id="backBtn" href="#/" aria-label="Back to all tools">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m15 18-6-6 6-6"/></svg>
+          </a>
+          <div class="head-ico" id="headIco" hidden></div>
+          <div class="head-text">
+            <h1 id="pageTitle">All tools</h1>
+            <p class="page-sub" id="pageSub" hidden></p>
+          </div>
+        </div>
+        <div class="topbar-right" id="topActions"></div>
+      </header>
+
+      <main class="content" id="app"></main>
+    </div>
+  </div>
+
+  <div class="global-drop" id="globalDrop" hidden>
+    <div class="global-drop-box">
+      <div class="global-drop-ico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </div>
+      <h1>Drop file to see matching tools</h1>
+      <p class="msg">Images, PDFs, videos, audio, ZIPs, JSON, CSV, or any file</p>
+    </div>
+  </div>
+
+  <div class="palette-backdrop" id="paletteWrap" hidden>
+    <div class="palette" role="dialog" aria-label="Jump to tool">
+      <input class="palette-input" id="paletteInput" type="search" placeholder="Jump to any tool…">
+      <div class="palette-list" id="paletteList"></div>
+    </div>
+  </div>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@ Live: https://timwjt.github.io/file-tools/
 
 ## Tools
 
-- **Files:** compress images, merge PDFs, split PDFs, zip/unzip, trim audio to WAV
+- **Files:** compress images (MozJPEG/WebP/OxiPNG), edit images, merge/split/rotate PDFs, images to PDF, zip/unzip, video to GIF, trim audio to WAV
 - **Data:** format JSON, CSV ↔ JSON, URL encode/decode, Base64, timestamps, word counter
 - **Design:** colour converter + contrast, CSS gradient, CSS box shadow
 - **Security & codes:** password generator, SHA hashes, QR codes (incl. Wi-Fi)

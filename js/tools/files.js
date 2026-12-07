@@ -12,8 +12,9 @@ export const imageCompress = {
       h('option', { value: 'jpeg' }, 'JPEG (MozJPEG) — photos'),
       h('option', { value: 'webp' }, 'WebP — smallest, modern'),
       h('option', { value: 'png' }, 'PNG (OxiPNG) — lossless, screenshots'));
-    const quality = h('input', { type: 'range', min: 10, max: 100, value: 75 });
-    const qLabel = h('span', {}, '75%');
+    const savedQ = Math.min(100, Math.max(10, +(localStorage.getItem('ft_quality') || 75)));
+    const quality = h('input', { type: 'range', min: 10, max: 100, value: savedQ });
+    const qLabel = h('span', {}, savedQ + '%');
     const qField = field(h('span', {}, 'Quality ', qLabel), quality);
     quality.addEventListener('input', () => (qLabel.textContent = quality.value + '%'));
     format.addEventListener('change', () => (qField.hidden = format.value === 'png'));
@@ -648,6 +649,117 @@ export const audioTrim = {
           editor.hidden = false; go.disabled = false;
           status.set(`${f.name}: ${buffer.duration.toFixed(1)} s, ${buffer.numberOfChannels} channel(s), ${buffer.sampleRate} Hz`, 'ok');
         } catch (e) { status.set('Could not read that audio file.', 'error'); }
+      } }),
+      status, editor);
+  },
+};
+
+
+export const videoToGif = {
+  id: 'video-gif', group: G, name: 'Video to GIF',
+  desc: 'Turn a video clip into an animated GIF.',
+  keywords: 'mp4 webm mov clip animate convert gif',
+  render(root) {
+    let file = null, videoUrl = null, gifUrl = null, gifBlob = null;
+    const video = h('video', { controls: true, muted: true, playsinline: true, style: { width: '100%', maxHeight: '340px', borderRadius: '10px', background: '#000' } });
+    const start = h('input', { type: 'number', min: 0, step: 0.1, value: 0 });
+    const end = h('input', { type: 'number', min: 0, step: 0.1, value: 5 });
+    const fps = h('select', {},
+      h('option', { value: '8' }, '8 fps — smallest'),
+      h('option', { value: '12', selected: true }, '12 fps — balanced'),
+      h('option', { value: '15' }, '15 fps — smooth'),
+      h('option', { value: '20' }, '20 fps — very smooth'));
+    const widthSel = h('select', {},
+      h('option', { value: '320' }, '320 px'),
+      h('option', { value: '480', selected: true }, '480 px'),
+      h('option', { value: '640' }, '640 px'),
+      h('option', { value: '0' }, 'Original size'));
+    const loop = h('input', { type: 'checkbox', checked: true });
+    const setStart = h('button', { type: 'button', class: 'ghost small', onclick: () => (start.value = video.currentTime.toFixed(1)) }, 'Use current');
+    const setEnd = h('button', { type: 'button', class: 'ghost small', onclick: () => (end.value = video.currentTime.toFixed(1)) }, 'Use current');
+    const go = h('button', { type: 'button', disabled: true }, 'Make GIF');
+    const status = msg();
+    const outImg = h('img', { alt: 'Generated GIF preview', style: { maxWidth: '100%', maxHeight: '340px', borderRadius: '10px', display: 'block', margin: '0 auto' } });
+    const dlBtn = h('button', { type: 'button', onclick: () => gifBlob && download(gifBlob, baseName(file.name) + '.gif', 'image/gif') }, 'Download GIF');
+    const resultBox = h('div', { class: 'stack', hidden: true }, outImg, h('div', { class: 'row' }, dlBtn));
+    const editor = h('div', { class: 'stack', hidden: true },
+      video,
+      h('div', { class: 'row' }, field('Start (s)', start), setStart, field('End (s)', end), setEnd),
+      h('div', { class: 'row' }, field('Frame rate', fps), field('Width', widthSel), h('label', { class: 'check' }, loop, 'Loop forever')),
+      go, resultBox);
+
+    const seekTo = (t) => new Promise((resolve, reject) => {
+      const onSeeked = () => { cleanup(); resolve(); };
+      const onErr = () => { cleanup(); reject(new Error('Could not read video frame.')); };
+      const cleanup = () => { video.removeEventListener('seeked', onSeeked); video.removeEventListener('error', onErr); };
+      video.addEventListener('seeked', onSeeked, { once: true });
+      video.addEventListener('error', onErr, { once: true });
+      video.currentTime = t;
+    });
+
+    go.addEventListener('click', async () => {
+      const s = Math.max(0, +start.value);
+      const e = Math.min(video.duration || 0, +end.value);
+      if (!(e > s)) return status.set('End must be after start.', 'error');
+      const rate = +fps.value;
+      const total = Math.max(1, Math.round((e - s) * rate));
+      if (total > 300) return status.set(`That would be ${total} frames (max 300). Shorten the clip or lower the FPS.`, 'error');
+
+      go.disabled = true;
+      resultBox.hidden = true;
+      video.pause();
+      try {
+        const maxW = +widthSel.value;
+        let w = video.videoWidth, hh = video.videoHeight;
+        if (maxW && w > maxW) { hh = Math.max(1, Math.round(hh * maxW / w)); w = maxW; }
+        const c = document.createElement('canvas');
+        c.width = w; c.height = hh;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        const frames = [];
+        for (let i = 0; i < total; i++) {
+          status.set(`Capturing frame ${i + 1} of ${total}…`);
+          await seekTo(Math.min(e, s + i / rate));
+          ctx.drawImage(video, 0, 0, w, hh);
+          frames.push(ctx.getImageData(0, 0, w, hh).data.buffer);
+        }
+        status.set(`Encoding ${total} frames (${w}×${hh})…`);
+        const bytes = await work('gif', { frames, width: w, height: hh, delay: Math.round(100 / rate), loop: loop.checked }, frames);
+        gifBlob = new Blob([bytes], { type: 'image/gif' });
+        if (gifUrl) URL.revokeObjectURL(gifUrl);
+        gifUrl = URL.createObjectURL(gifBlob);
+        outImg.src = gifUrl;
+        resultBox.hidden = false;
+        status.set(`Ready: ${w}×${hh}, ${total} frames (${fmtBytes(gifBlob.size)}).`, 'ok');
+      } catch (err) {
+        status.set('Could not make GIF: ' + err.message, 'error');
+      }
+      go.disabled = false;
+    });
+
+    root.classList.add('stack');
+    root.append(
+      dropzone({ accept: 'video/*,.mp4,.webm,.mov,.m4v', title: 'Choose a video or drop it here', hint: 'MP4, WebM, MOV (best for short clips up to ~15 s)', onFiles: async ([f]) => {
+        status.set('Loading video…');
+        resultBox.hidden = true;
+        try {
+          file = f;
+          if (videoUrl) URL.revokeObjectURL(videoUrl);
+          videoUrl = URL.createObjectURL(f);
+          await new Promise((resolve, reject) => {
+            video.onloadedmetadata = resolve;
+            video.onerror = () => reject(new Error('unsupported format'));
+            video.src = videoUrl;
+          });
+          const dur = video.duration || 0;
+          start.value = 0;
+          end.value = Math.min(dur, 10).toFixed(1);
+          start.max = end.max = dur;
+          editor.hidden = false;
+          go.disabled = false;
+          status.set(`${f.name}: ${video.videoWidth}×${video.videoHeight}, ${dur.toFixed(1)} s`, 'ok');
+        } catch {
+          status.set('Could not play that video in this browser.', 'error');
+        }
       } }),
       status, editor);
   },

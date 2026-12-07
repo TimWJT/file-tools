@@ -82,6 +82,8 @@ export function dropzone({ accept = '', multiple = false, title, hint = '', onFi
     zone.classList.remove('over');
     pass(e.dataTransfer.files);
   });
+  zone._pass = pass;
+  zone._accept = accept;
   return zone;
 }
 
