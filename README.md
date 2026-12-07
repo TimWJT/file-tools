@@ -1,8 +1,8 @@
-# Pocket Tools
+# File Tools
 
 Personal set of everyday file and text tools that run entirely in the browser. Nothing is uploaded: the page's Content-Security-Policy blocks all network requests (`connect-src 'none'`), and there is no analytics.
 
-Live: https://timwjt.github.io/pocket-tools/
+Live: https://timwjt.github.io/file-tools/
 
 ## Tools
 

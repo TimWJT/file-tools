@@ -5,7 +5,7 @@
 //
 // When you add a file to the site, add it to FILES (tools/check-offline.mjs
 // checks this list against the folder).
-const CACHE = 'pocket-tools-v2';
+const CACHE = 'file-tools-v1';
 const FILES = [
   './',
   'index.html',
@@ -43,7 +43,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith('pocket-tools-') && k !== CACHE).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => (k.startsWith('file-tools-') || k.startsWith('pocket-tools-')) && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

@@ -5,7 +5,7 @@ const app = document.getElementById('app');
 let query = '';
 
 function home() {
-  document.title = 'Pocket Tools';
+  document.title = 'File Tools';
   const search = h('input', {
     type: 'search', class: 'search', placeholder: 'Find a tool…',
     'aria-label': 'Find a tool', value: query,
@@ -36,7 +36,7 @@ function home() {
 let shown = 0;
 async function toolPage(tool) {
   const me = ++shown;
-  document.title = tool.name + ' · Pocket Tools';
+  document.title = tool.name + ' · File Tools';
   const body = h('div', { class: 'panel' });
   app.replaceChildren(
     h('a', { class: 'back', href: '#/' }, '← All tools'),

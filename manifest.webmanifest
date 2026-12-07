@@ -1,6 +1,6 @@
 {
-  "name": "Pocket Tools",
-  "short_name": "Pocket Tools",
+  "name": "File Tools",
+  "short_name": "File Tools",
   "description": "Everyday file and text tools that run on your device. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",

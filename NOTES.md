@@ -1,4 +1,4 @@
-# Pocket Tools — project notes (for review)
+# File Tools — project notes (for review)
 
 Written 2026-12-07 so another person or AI can check the whole project. Covers why it exists, how every part works, what was tested, and the known weak spots.
 
@@ -23,13 +23,13 @@ Checked on a phone-size screen (375 px) in light mode: no sideways scrolling on 
 ## 1. What and why
 
 - A personal website with 19 everyday tools (images, PDFs, ZIP, audio, JSON/CSV, colours, passwords, QR and more) that all run **inside the browser**. Files never leave the device.
-- Owner: Tim. Repo: `TimWJT/pocket-tools` (public). Live: https://timwjt.github.io/pocket-tools/
+- Owner: Tim. Repo: `TimWJT/file-tools` (public, formerly `pocket-tools`). Live: https://timwjt.github.io/file-tools/
 - **Origin:** Tim liked https://jellykit.org/ (a similar browser-only toolkit) and wanted his own copy for privacy. Jellykit has no license and no public source code, so **nothing was copied from it**. Pocket Tools has its own code, design and name and only offers the same kinds of tools. Unlike Jellykit, it has no analytics or visit counting.
 - Public hosting is fine with Tim; the site is not promoted anywhere.
 
 ## 2. Hosting and deploy
 
-- GitHub Pages, source = `main` branch, root folder. Turned on with `gh api -X POST repos/TimWJT/pocket-tools/pages`.
+- GitHub Pages, source = `main` branch, root folder. Turned on with `gh api -X POST repos/TimWJT/file-tools/pages`.
 - `.nojekyll` is present so Pages serves files as they are.
 - Deploy = push to `main`. Pages rebuilds in about a minute.
 - No build step, no npm dependencies at runtime, no backend.
@@ -113,7 +113,7 @@ Downloaded with `npm pack` from the npm registry and copied unchanged. No integr
 
 ## 7. Testing done (2026-12-07)
 
-All done by driving the real page in a browser (local `python -m http.server 4180`; workspace launch config name `pocket-tools` in `Coding/.claude/launch.json`). There are **no automated tests in the repo**. The checks were one-off scripts run in the page.
+All done by driving the real page in a browser (local `python -m http.server 4180`; workspace launch config name `file-tools` in `Coding/.claude/launch.json`). There are **no automated tests in the repo**. The checks were one-off scripts run in the page.
 
 - Every tool opened with no load errors.
 - PDF merge: 2-page + 3-page generated PDFs → correct page count. Split: `1-3, 7` from 10 pages → 4-page PDF. "Each range" mode → ZIP with `p10-p1-3.pdf`, `p10-p7.pdf`.
